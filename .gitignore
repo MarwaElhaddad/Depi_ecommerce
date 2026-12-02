@@ -1,0 +1,33 @@
+.git
+.env
+.DS_Store
+airflow_settings.yaml
+__pycache__/
+astro
+.venv
+.astro/standalone/
+.astro/worktrees/
+airflow-webserver.pid
+webserver_config.py
+airflow.cfg
+airflow.db
+.astro/*.local.yml
+.astro/*.local.yaml
+
+**/.astro/dbt_metadata.json
+**/.astro/manifest.slim.json
+ 
+# Airflow & dbt logs
+logs/
+dbt.log
+
+# dbt generated artifacts & packages
+**/target/
+**/dbt_packages/
+**/dbt_modules/
+
+# Local DuckDB database files
+*.duckdb
+*.duckdb.wal
+
+.astro/
