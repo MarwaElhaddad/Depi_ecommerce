@@ -31,3 +31,7 @@ dbt.log
 *.duckdb.wal
 
 .astro/
+
+# Local raw data files (keep on local drive, never commit)
+include/data/
+*.csv
