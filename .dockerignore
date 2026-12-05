@@ -6,3 +6,11 @@ logs/
 .venv
 airflow.db
 airflow.cfg
+*.duckdb
+*.duckdb.wal
+**/target/
+**/dbt_packages/
+**/dbt_modules/
+__pycache__/
+*.pdf
+include/data/raw_data/*.csv
