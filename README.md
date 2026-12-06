@@ -1,6 +1,6 @@
 # Depi_ecommerce
 
-An End-to-End E-Commerce Data Integration, ETL, and Star Schema Analytics Pipeline.
+An End-to-End E-Commerce Data Integration, ETL, Star Schema Warehouse, and BI Analytics Pipeline.
 
 ## Target Audience
 * Data Analysts
@@ -16,17 +16,18 @@ An End-to-End E-Commerce Data Integration, ETL, and Star Schema Analytics Pipeli
 * **Storage / OLAP Engine:** DuckDB (`include/data/ecommerce.duckdb`)
 * **Big Data Transformation:** PySpark
 * **Data Warehouse Modeling & Testing:** dbt (`dbt-core`, `dbt-duckdb`)
+* **Interactive Dashboard & Export:** Streamlit, Plotly, OpenPyXL
 * **Streaming / Messaging:** Kafka (`confluent-kafka`)[cite: 1]
 
 ---
 
-## Pipeline Architecture (`raw` → `ods` → `stg` → `dwh`)
+## Pipeline Architecture (`raw` → `ods` → `stg` → `dwh` → `BI`)
 
 1. **Ingestion (`raw` → `ods`)**
    * `include/py_scripts/load_to_ods.py` ingests all 8 raw CSV datasets into DuckDB under the `ods` schema as `VARCHAR` tables.
    * `include/py_scripts/view_ods.py` validates row counts and previews sample records.
 2. **Cleaning & Deduplication (`ods` → `stg`)**
-   * `include/pyspark_jobs/transform_to_stg.py` enforces proper data types, deduplicates records, and generates surrogate keys across all 8 tables in the `stg` schema.
+   * `include/pyspark_jobs/transform_to_stg.py` enforces proper data types, deduplicates records, and generates surrogate keys across all 8 tables in the `stg` schema via intermediate Parquet staging.
    * `include/py_scripts/view_stg.py` verifies the staged tables.
 3. **Star Schema Modeling & Data Quality (`stg` → `dwh`)**
    * `include/dbt_project/` builds 5 dimension tables (`dim_customer`, `dim_seller`, `dim_product`, `dim_order`, `dim_date`) and 1 line-item fact table (`fact_order`) in the `dwh` schema.
@@ -37,6 +38,8 @@ An End-to-End E-Commerce Data Integration, ETL, and Star Schema Analytics Pipeli
      ```text
      load_to_ods >> transform_to_stg >> build_dwh_star_schema
      ```
+5. **Interactive BI Dashboard & Excel Reporting**
+   * `dashboard/app.py` connects to `include/data/ecommerce.duckdb` in read-only mode to display executive KPIs, interactive Plotly visuals, sidebar filters (Purchase Year, Product Category, Customer State), and 1-click multi-sheet `.xlsx` export.
 
 ---
 
@@ -45,6 +48,8 @@ An End-to-End E-Commerce Data Integration, ETL, and Star Schema Analytics Pipeli
 ```text
 ├── dags/
 │   └── ecommerce_etl_dag.py          # Main Airflow DAG orchestrating ODS, STG, and DWH
+├── dashboard/
+│   └── app.py                        # Streamlit + Plotly interactive BI dashboard & Excel export
 ├── include/
 │   ├── data/
 │   │   └── raw_data/                 # Raw Kaggle CSV files & local ecommerce.duckdb (gitignored)

@@ -5,4 +5,7 @@ pyarrow
 pyspark>=3.5.0
 dbt-core
 dbt-duckdb
-confluent-kafka
+confluent-kafka
+streamlit
+plotly
+openpyxl
