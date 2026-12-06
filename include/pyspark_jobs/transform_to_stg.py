@@ -1,180 +1,205 @@
 """
 transform_to_stg.py  -  STEP 2: Transform.   DuckDB "ods"  ->  Spark  ->  DuckDB "stg"
 
-    python pyspark_jobs/transform_to_stg.py          (run from the project root, or from Airflow)
-
-For every table:
-    1. read it from DuckDB (ods)
-    2. apply the schema  (every column gets its real data type)
-    3. clean it          (remove rows that cannot be used)
-    4. give it ONE key column
-    5. load it into DuckDB (stg)
-
-"stg" is the clean, typed copy of the data. dbt reads it as its source.
-
-DuckDB <-> Spark travel as Arrow tables (needs the "pyarrow" package).
-The DuckDB file is opened only for a moment (read, or write) and closed again,
-because only one process may write to a DuckDB file at a time.
+Disk-streamed Parquet bridging on both read and write for low-RAM environments.
 """
+import gc
 import os
+import shutil
+import tempfile
+import time
 from pathlib import Path
 
 import duckdb
-from pyspark.sql import SparkSession, Window
+from pyspark.sql import SparkSession
 from pyspark.sql import functions as F
 
 from schemas import SCHEMAS
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-DB = str(Path(os.getenv("DUCKDB_PATH", PROJECT_ROOT / "Data" / "ecommerce.duckdb")))
+DB = str(Path(os.getenv("DUCKDB_PATH", PROJECT_ROOT / "data" / "ecommerce.duckdb")))
+TMP_ROOT = Path(tempfile.mkdtemp(prefix="spark_stg_"))
 
 spark = (
-    SparkSession.builder.appName("transform_to_stg")
-    .master("local[*]")
-    .config("spark.driver.memory", os.getenv("SPARK_DRIVER_MEMORY", "4g"))
-    .config("spark.driver.maxResultSize", "2g")
-    .config("spark.sql.shuffle.partitions", "8")       # small data: 8 partitions, not 200
-    .config("spark.ui.enabled", "false")
+    SparkSession.builder
+    .appName("Ecommerce_ODS_to_STG")
+    .master("local[1]")
+    .config("spark.driver.memory", os.getenv("SPARK_DRIVER_MEMORY", "1536m"))
+    .config("spark.driver.maxResultSize", "256m")
+    .config("spark.sql.shuffle.partitions", "32")
+    .config("spark.sql.adaptive.enabled", "true")
+    .config("spark.memory.fraction", "0.6")
     .getOrCreate()
 )
 spark.sparkContext.setLogLevel("ERROR")
 
 
 # ============================================================================ helpers
-def read_ods(table):
-    """DuckDB -> Spark. The table travels as an Arrow table (a format both tools understand)."""
-    with duckdb.connect(DB, read_only=True) as con:
-        arrow_table = con.sql(f"SELECT * FROM ods.{table}").to_arrow_table()
-    print(f"  read  ods.{table:<15} {arrow_table.num_rows:>10,} rows")
-    return spark.createDataFrame(arrow_table)
+def connect_with_retry(db_path: str, read_only: bool = False, retries: int = 5, delay: int = 3):
+    for attempt in range(1, retries + 1):
+        try:
+            return duckdb.connect(db_path, read_only=read_only)
+        except duckdb.IOException:
+            if attempt == retries:
+                raise
+            print(f"  DuckDB locked (attempt {attempt}/{retries}), retrying in {delay}s...", flush=True)
+            time.sleep(delay)
 
 
-def apply_schema(df, table):
-    """Check that the table has exactly the columns of its schema, then give each column its type."""
+def read_ods(table: str):
+    """DuckDB -> temp Parquet -> Spark DataFrame (zero rows held in JVM driver plan)."""
+    src_dir = TMP_ROOT / f"ods_{table}"
+    src_dir.mkdir(parents=True, exist_ok=True)
+    parquet_file = str(src_dir / f"{table}.parquet").replace("\\", "/")
+
+    with connect_with_retry(DB, read_only=True) as con:
+        con.execute(f"COPY (SELECT * FROM ods.{table}) TO '{parquet_file}' (FORMAT PARQUET)")
+        row_count = con.execute(f"SELECT COUNT(*) FROM ods.{table}").fetchone()[0]
+
+    print(f"  read  ods.{table:<15} {row_count:>10,} rows", flush=True)
+    return spark.read.parquet(parquet_file)
+
+
+def apply_schema(df, table: str):
+    """Validate column names and cast each column safely."""
     schema = SCHEMAS[table]
     expected = [field.name for field in schema.fields]
     missing = [c for c in expected if c not in df.columns]
     extra = [c for c in df.columns if c not in expected]
     if missing or extra:
-        raise ValueError(f"{table}: schema does not match the raw file. "
-                         f"Missing columns: {missing}. Columns not in the schema: {extra}. "
-                         f"Fix pyspark_jobs/schemas.py")
+        raise ValueError(
+            f"{table}: schema mismatch. Missing: {missing}. Extra: {extra}. Fix schemas.py"
+        )
 
     typed_columns = []
     for field in schema.fields:
-        text = F.trim(F.col(field.name))                       # remove spaces around the value
-        text = F.when(text == "", None).otherwise(text)        # empty text -> NULL
-        typed_columns.append(text.try_cast(field.dataType).alias(field.name))   # NULL if it cannot be converted
+        text = F.trim(F.col(field.name))
+        text = F.when((text == "") | (F.lower(text).isin("nan", "none", "null")), None).otherwise(text)
+        typed_columns.append(text.try_cast(field.dataType).alias(field.name))
     return df.select(typed_columns)
 
 
-def clean_key(df, key):
-    """A key must exist and must not repeat: drop rows with a NULL key or a repeated key."""
+def clean_key(df, key: str):
+    """Drop rows with a NULL or duplicate primary key."""
     return df.dropna(subset=[key]).dropDuplicates([key])
 
 
-def keep_rows_with_parent(child, parent, key, child_name, parent_name):
-    """Remove ORPHANS: child rows whose key does not exist in the parent table."""
+def keep_rows_with_parent(child, parent, key: str, broadcast_parent: bool = False):
+    """Remove orphan child rows whose foreign key does not exist in the parent table."""
     parent_keys = parent.select(key).distinct()
-    orphans = child.join(parent_keys, key, "left_anti").count()     # rows WITHOUT a parent
-    print(f"  {child_name:<15} rows whose {key} is not in {parent_name}: {orphans:,}")
-    kept = child.join(parent_keys, key, "left_semi")                # rows WITH a parent
-    return kept.select(child.columns)                               # same column order as before
+    if broadcast_parent:
+        parent_keys = F.broadcast(parent_keys)
+    kept = child.join(parent_keys, key, "left_semi")
+    return kept.select(child.columns)
 
 
-def add_key(df, key_name, order_by):
-    """Add ONE key column: a running number 1, 2, 3 ... (one number per row)."""
-    numbered = df.withColumn(key_name, F.row_number().over(Window.orderBy(*order_by)))
-    return numbered.select(key_name, *df.columns)                   # key first, then the original columns
+def write_stg(df, table: str, surrogate_key: str | None = None, order_by: list[str] | None = None):
+    """Spark -> Parquet (chunked, low-RAM) -> DuckDB stg.<table>."""
+    out_dir = TMP_ROOT / f"stg_{table}"
+    df.write.mode("overwrite").parquet(str(out_dir))
+    parquet_glob = str(out_dir / "*.parquet").replace("\\", "/")
 
+    if surrogate_key and order_by:
+        order_clause = ", ".join(order_by)
+        select_sql = (
+            f"SELECT ROW_NUMBER() OVER (ORDER BY {order_clause}) AS {surrogate_key}, * "
+            f"FROM read_parquet('{parquet_glob}')"
+        )
+    else:
+        select_sql = f"SELECT * FROM read_parquet('{parquet_glob}')"
 
-def write_stg(df, table):
-    """Spark -> DuckDB. Replaces the table stg.<table>."""
-    arrow_table = df.toArrow()
-    with duckdb.connect(DB) as con:
+    with connect_with_retry(DB, read_only=False) as con:
         con.execute("CREATE SCHEMA IF NOT EXISTS stg")
-        con.register("arrow_view", arrow_table)                     # name the Arrow table for SQL
-        con.execute(f"CREATE OR REPLACE TABLE stg.{table} AS SELECT * FROM arrow_view")
-        con.unregister("arrow_view")
-    print(f"  wrote stg.{table:<15} {arrow_table.num_rows:>10,} rows")
+        con.execute(f"CREATE OR REPLACE TABLE stg.{table} AS {select_sql}")
+        row_count = con.execute(f"SELECT COUNT(*) FROM stg.{table}").fetchone()[0]
+
+    shutil.rmtree(out_dir, ignore_errors=True)
+    gc.collect()
+    print(f"  wrote stg.{table:<15} {row_count:>10,} rows", flush=True)
 
 
 def main():
-    print(f"Database: {DB}")
+    print(f"Database: {DB}", flush=True)
 
-    # ======================================================================== 1. read + schema
-    print("\n1) READ FROM ods AND APPLY THE SCHEMA")
-    orders = apply_schema(read_ods("orders"), "orders")
-    order_items = apply_schema(read_ods("order_items"), "order_items")
-    order_payments = apply_schema(read_ods("order_payments"), "order_payments")
-    order_reviews = apply_schema(read_ods("order_reviews"), "order_reviews")
-    products = apply_schema(read_ods("products"), "products")
-    sellers = apply_schema(read_ods("sellers"), "sellers")
-    customers = apply_schema(read_ods("customers"), "customers")
-    geolocation = apply_schema(read_ods("geolocation"), "geolocation")
+    # 1. Small/Medium Reference Tables First -> Clean & Write Immediately
+    print("\n1) PROCESS REFERENCE TABLES (products, sellers, geolocation, customers)", flush=True)
+    products = clean_key(apply_schema(read_ods("products"), "products"), "product_id")
+    write_stg(products, "products", surrogate_key="product_key", order_by=["product_id"])
 
-    # ======================================================================== 2. clean
-    print("\n2) CLEAN")
+    sellers = (
+        clean_key(apply_schema(read_ods("sellers"), "sellers"), "seller_id")
+        .withColumn("seller_state", F.upper("seller_state"))
+    )
+    write_stg(sellers, "sellers", surrogate_key="seller_key", order_by=["seller_id"])
 
-    # --- tables that already have ONE id column
-    orders = orders.withColumn("order_status", F.lower("order_status"))
-    orders = orders.filter(F.col("order_purchase_timestamp").isNotNull())      # an order needs a date
-    orders = clean_key(orders, "order_id")
-
-    order_reviews = order_reviews.filter(F.col("review_score").between(1, 5))  # scores are 1 to 5
-    order_reviews = clean_key(order_reviews, "review_id")
-
-    products = clean_key(products, "product_id")
-
-    sellers = sellers.withColumn("seller_state", F.upper("seller_state"))
-    sellers = clean_key(sellers, "seller_id")
-
-    customers = customers.withColumn("customer_state", F.upper("customer_state"))
-    customers = clean_key(customers, "customer_id")
-
-    # --- tables with NO id column of their own (they get one in part 4)
-    order_items = order_items.dropna(subset=["order_id", "order_item_id"])
-    order_items = order_items.filter((F.col("price") > 0) & (F.col("freight_value") >= 0))
-    order_items = order_items.dropDuplicates(["order_id", "order_item_id"])    # the same line twice
-
-    order_payments = order_payments.dropna(subset=["order_id", "payment_sequential"])
-    order_payments = order_payments.withColumn("payment_type", F.lower("payment_type"))
-    order_payments = order_payments.filter(F.col("payment_value") >= 0)
-    order_payments = order_payments.dropDuplicates(["order_id", "payment_sequential"])   # the same payment twice
-
-    geolocation = geolocation.dropna(subset=["zip_code_prefix"]).dropDuplicates()        # identical rows
-
-    # ======================================================================== 3. links between tables
-    print("\n3) CHECK THE LINKS BETWEEN TABLES (parent first, then its children)")
-    orders = keep_rows_with_parent(orders, customers, "customer_id", "orders", "customers")
-    order_items = keep_rows_with_parent(order_items, orders, "order_id", "order_items", "orders")
-    order_payments = keep_rows_with_parent(order_payments, orders, "order_id", "order_payments", "orders")
-    order_reviews = keep_rows_with_parent(order_reviews, orders, "order_id", "order_reviews", "orders")
-    order_items = keep_rows_with_parent(order_items, products, "product_id", "order_items", "products")
-    order_items = keep_rows_with_parent(order_items, sellers, "seller_id", "order_items", "sellers")
-
-    # ======================================================================== 4. one key column per table
-    # order_items and order_payments have no single id in the raw data, so we create one.
-    print("\n4) ADD ONE KEY COLUMN TO order_items AND order_payments")
-    order_items = add_key(order_items, "order_item_key", ["order_id", "order_item_id"])
-    order_payments = add_key(order_payments, "payment_key", ["order_id", "payment_sequential"])
-
-    # ======================================================================== 5. load to stg
-    print("\n5) LOAD INTO stg")
-    write_stg(orders, "orders")
-    write_stg(order_items, "order_items")
-    write_stg(order_payments, "order_payments")
-    write_stg(order_reviews, "order_reviews")
-    write_stg(products, "products")
-    write_stg(sellers, "sellers")
-    write_stg(customers, "customers")
+    geolocation = (
+        apply_schema(read_ods("geolocation"), "geolocation")
+        .dropna(subset=["zip_code_prefix"])
+        .withColumn("geolocation_state", F.upper("geolocation_state"))
+        .groupBy("zip_code_prefix")
+        .agg(
+            F.avg("geolocation_lat").alias("geolocation_lat"),
+            F.avg("geolocation_lng").alias("geolocation_lng"),
+            F.first("geolocation_city", ignorenulls=True).alias("geolocation_city"),
+            F.first("geolocation_state", ignorenulls=True).alias("geolocation_state"),
+        )
+    )
     write_stg(geolocation, "geolocation")
 
-    print("\n---- STG load complete ----")
+    customers = (
+        clean_key(apply_schema(read_ods("customers"), "customers"), "customer_id")
+        .withColumn("customer_state", F.upper("customer_state"))
+    )
+    write_stg(customers, "customers", surrogate_key="customer_key", order_by=["customer_unique_id", "customer_id"])
+
+    # 2. Orders Table (filtered against valid customers)
+    print("\n2) PROCESS ORDERS", flush=True)
+    orders = (
+        apply_schema(read_ods("orders"), "orders")
+        .withColumn("order_status", F.lower("order_status"))
+        .filter(F.col("order_purchase_timestamp").isNotNull())
+    )
+    orders = clean_key(orders, "order_id")
+    orders = keep_rows_with_parent(orders, customers, "customer_id")
+    write_stg(orders, "orders", surrogate_key="order_key", order_by=["order_purchase_timestamp", "order_id"])
+
+    # 3. Order Child Tables (broadcast small lookups + disk-backed Parquet reads)
+    print("\n3) PROCESS ORDER_ITEMS, ORDER_PAYMENTS, ORDER_REVIEWS", flush=True)
+    order_items = (
+        apply_schema(read_ods("order_items"), "order_items")
+        .dropna(subset=["order_id", "order_item_id"])
+        .filter((F.col("price") > 0) & (F.col("freight_value") >= 0))
+        .dropDuplicates(["order_id", "order_item_id"])
+    )
+    order_items = keep_rows_with_parent(order_items, orders, "order_id")
+    order_items = keep_rows_with_parent(order_items, products, "product_id", broadcast_parent=True)
+    order_items = keep_rows_with_parent(order_items, sellers, "seller_id", broadcast_parent=True)
+    write_stg(order_items, "order_items", surrogate_key="order_item_key", order_by=["order_id", "order_item_id"])
+
+    order_payments = (
+        apply_schema(read_ods("order_payments"), "order_payments")
+        .dropna(subset=["order_id", "payment_sequential"])
+        .withColumn("payment_type", F.lower("payment_type"))
+        .filter(F.col("payment_value") >= 0)
+        .dropDuplicates(["order_id", "payment_sequential"])
+    )
+    order_payments = keep_rows_with_parent(order_payments, orders, "order_id")
+    write_stg(order_payments, "order_payments", surrogate_key="payment_key", order_by=["order_id", "payment_sequential"])
+
+    order_reviews = (
+        apply_schema(read_ods("order_reviews"), "order_reviews")
+        .filter(F.col("review_score").between(1, 5))
+    )
+    order_reviews = clean_key(order_reviews, "review_id")
+    order_reviews = keep_rows_with_parent(order_reviews, orders, "order_id")
+    write_stg(order_reviews, "order_reviews")
+
+    print("\n---- STG load complete ----", flush=True)
 
 
 if __name__ == "__main__":
     try:
         main()
     finally:
-        spark.stop()          # always stop the JVM, also when a step fails
+        spark.stop()
+        shutil.rmtree(TMP_ROOT, ignore_errors=True)

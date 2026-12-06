@@ -2,8 +2,7 @@
 duckdb
 pandas
 pyarrow
-pyspark
+pyspark>=3.5.0
 dbt-core
 dbt-duckdb
-confluent-kafka
-astro-run-dag # This package is needed for the astro run command. It will be removed before a deploy
+confluent-kafka

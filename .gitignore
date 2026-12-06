@@ -1,36 +1,47 @@
+# Git & Environment
 .git
 .env
-.DS_Store
 airflow_settings.yaml
+
+# Python & Virtual Environments
 __pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+venv/
+env/
+
+# Astro CLI & Local Airflow Runtime
 astro
-.venv
-.astro/standalone/
-.astro/worktrees/
+.astro/
 airflow-webserver.pid
 webserver_config.py
 airflow.cfg
 airflow.db
-.astro/*.local.yml
-.astro/*.local.yaml
 
-**/.astro/dbt_metadata.json
-**/.astro/manifest.slim.json
- 
-# Airflow & dbt logs
+# Airflow & dbt Logs
 logs/
+**/logs/
 dbt.log
 
-# dbt generated artifacts & packages
+# dbt Generated Artifacts & Packages
 **/target/
 **/dbt_packages/
 **/dbt_modules/
 
-# Local DuckDB database files
+# Local DuckDB & Data Files (keep on local drive, never commit)
+*.duckdb
+*.duckdb.wal
 include/data/*.duckdb
 include/data/*.duckdb.wal
+include/data/*.csv
+include/data/*.parquet
+include/data/raw_data/
+!include/data/.gitkeep
 
-.astro/
-
-# Local raw data files (keep on local drive, never commit)
-include/data/raw_data/*.csv
+# OS & Editor Files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
