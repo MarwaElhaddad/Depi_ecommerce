@@ -1,0 +1,8 @@
+dbt_project:
+  target: dev
+  outputs:
+    dev:
+      type: duckdb
+      path: "../data/ecommerce.duckdb"
+      schema: dwh
+      threads: 2

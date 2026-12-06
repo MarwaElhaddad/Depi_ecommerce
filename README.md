@@ -1,125 +1,61 @@
 # Depi_ecommerce
-An End_To_End ETL E-commerce data integration and Analytics Pipeline
+
+An End-to-End E-Commerce Data Integration, ETL, and Star Schema Analytics Pipeline.
+
 ## Target Audience
-Data Analysts, Buisness Intelligence Analysts
-## Data Scource
-8 csv files from [kaggle] (https://www.kaggle.com/datasets/limjeongeun/synthetic-u-s-e-commerce-dataset-1m-orders) 
-## Tools
-Docker, Airflow, duckdb, dbt, pyspark, kafka
+* Data Analysts
+* Business Intelligence (BI) Analysts
+* Data Engineers[cite: 1]
 
-## Windows Setup Guide:
-### Clone This Repo
-```
-git clone https://github.com/MarwaElhaddad/Depi_ecommerce.git
-```
-### Install and Initialize astro image of Airflow
-Make sure docker is running
-```
-astro dev init
-astro dev start --wait 240s
-```
----
+## Data Source
+8 CSV files from the [Kaggle Synthetic U.S. E-Commerce Dataset (1M Orders)](https://www.kaggle.com/datasets/limjeongeun/synthetic-u-s-e-commerce-dataset-1m-orders) (`customers`, `sellers`, `products`, `geolocation`, `orders`, `order_items`, `order_payments`, `order_reviews`). Place the raw CSV files inside `include/data/raw_data/` before running the pipeline.[cite: 1]
 
-### Install `uv`, Create `.venv`, and Install `requirements.txt`
-
-Follow these steps in **PowerShell** inside your project folder (where `requirements.txt` is located).
+## Tech Stack
+* **Orchestration:** Apache Airflow (Astronomer / Astro CLI)
+* **Containerization:** Docker
+* **Storage / OLAP Engine:** DuckDB (`include/data/ecommerce.duckdb`)
+* **Big Data Transformation:** PySpark
+* **Data Warehouse Modeling & Testing:** dbt (`dbt-core`, `dbt-duckdb`)
+* **Streaming / Messaging:** Kafka (`confluent-kafka`)[cite: 1]
 
 ---
 
-#### 1. Open PowerShell in Your Project Directory
+## Pipeline Architecture (`raw` → `ods` → `stg` → `dwh`)
 
-Navigate to your project folder:
-
-```powershell
-cd  \path\to\your\project
-```
-
----
-
-#### 2. Remove the Existing `.venv` Folder (If Present)
-
-Delete any old or broken `.venv` folder before creating a fresh environment:
-
-```powershell
-if (Test-Path .venv) { Remove-Item -Recurse -Force .venv }
-```
-
----
-
-#### 3. Install `uv` on Windows
-
-Run the official `uv` installer in PowerShell:
-
-```powershell
-powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
-```
-
-> **Note:** After installation finishes, **close and reopen PowerShell** (or restart your IDE terminal) so `uv` is loaded into your `PATH`.
-
-Verify that `uv` is installed:
-
-```powershell
-uv --version
-```
+1. **Ingestion (`raw` → `ods`)**
+   * `include/py_scripts/load_to_ods.py` ingests all 8 raw CSV datasets into DuckDB under the `ods` schema as `VARCHAR` tables.
+   * `include/py_scripts/view_ods.py` validates row counts and previews sample records.
+2. **Cleaning & Deduplication (`ods` → `stg`)**
+   * `include/pyspark_jobs/transform_to_stg.py` enforces proper data types, deduplicates records, and generates surrogate keys across all 8 tables in the `stg` schema.
+   * `include/py_scripts/view_stg.py` verifies the staged tables.
+3. **Star Schema Modeling & Data Quality (`stg` → `dwh`)**
+   * `include/dbt_project/` builds 5 dimension tables (`dim_customer`, `dim_seller`, `dim_product`, `dim_order`, `dim_date`) and 1 line-item fact table (`fact_order`) in the `dwh` schema.
+   * `dbt build` runs **34 automated data quality tests** covering surrogate key uniqueness, non-null constraints, and foreign-key referential integrity across all dimensions (including role-playing `purchase_date_key` and `shipping_date_key` links to `dim_date`).
+   * `include/py_scripts/view_dwh.py` inspects the final Star Schema tables and row counts.
+4. **End-to-End Orchestration**
+   * `dags/ecommerce_etl_dag.py` (`ecommerce_etl_pipeline`) schedules and executes the entire workflow daily via the Airflow TaskFlow API:
+     ```text
+     load_to_ods >> transform_to_stg >> build_dwh_star_schema
+     ```
 
 ---
 
-#### 4. Create a New Virtual Environment
+## Project Structure
 
-Run `uv venv` in your project root to create a new `.venv` folder:
-
-```powershell
-uv venv
-```
-
-*(Optional)* To specify a particular Python version (e.g., Python 3.11 or 3.12):
-
-```powershell
-uv venv --python 3.12
-```
-
----
-
-#### 5. Activate the Virtual Environment
-
-Activate `.venv` in PowerShell:
-
-```powershell
-.venv\Scripts\Activate.ps1
-```
-
-> **If you see an execution policy error**, allow local scripts for the current user and try activating again:
-> ```powershell
-> Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser
-> .venv\Scripts\Activate.ps1
-> ```
-
-Once activated, your terminal prompt will start with `(.venv)`.
-
-*(If you use Command Prompt `cmd.exe` instead of PowerShell, run `.venv\Scripts\activate.bat`.)*
-
----
-
-#### 6. Install Dependencies from `requirements.txt`
-
-Install all packages from `requirements.txt` into the active virtual environment:
-
-```powershell
-uv pip install -r requirements.txt
-```
-
-If you previously experienced file or cache errors, bypass the cache during installation:
-
-```powershell
-uv pip install --no-cache -r requirements.txt
-```
-
----
-
-#### 7. Verify Installed Packages
-
-Confirm that your packages (`duckdb`, `pandas`, `pyarrow`, `pyspark`, `dbt-core`, `dbt-duckdb`, `confluent-kafka`) are installed:
-
-```powershell
-uv pip list
-```
+```text
+├── dags/
+│   └── ecommerce_etl_dag.py          # Main Airflow DAG orchestrating ODS, STG, and DWH
+├── include/
+│   ├── data/
+│   │   └── raw_data/                 # Raw Kaggle CSV files & local ecommerce.duckdb (gitignored)
+│   ├── dbt_project/
+│   │   ├── macros/                   # Custom schema routing macro (generate_schema_name.sql)
+│   │   ├── models/
+│   │   │   ├── staging/              # stg source declarations (sources.yml)
+│   │   │   └── marts/                # 5 dimensions, fact_order, and 34 schema tests (schema.yml)
+│   │   ├── dbt_project.yml           # dbt project configuration
+│   │   └── profiles.yml              # DuckDB connection profile
+│   ├── py_scripts/                   # DuckDB ODS loader & schema inspection scripts (view_ods/stg/dwh)
+│   └── pyspark_jobs/                 # PySpark cleaning, typing & surrogate key transformations
+├── Dockerfile                        # Astro runtime image with Java, PySpark & dbt-duckdb
+└── requirements.txt                  # Python dependencies

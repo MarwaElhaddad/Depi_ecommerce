@@ -1,0 +1,24 @@
+version: 2
+
+sources:
+  - name: stg
+    database: ecommerce
+    schema: stg
+    description: "Cleaned, typed, and deduplicated staging tables produced by PySpark."
+    tables:
+      - name: customers
+        description: "Deduplicated customer records with surrogate key customer_key."
+      - name: sellers
+        description: "Deduplicated seller records with surrogate key seller_key."
+      - name: products
+        description: "Deduplicated product catalog with surrogate key product_key."
+      - name: geolocation
+        description: "Deduplicated zip_code_prefix coordinates (averaged lat/lng)."
+      - name: orders
+        description: "Cleaned orders header table with surrogate key order_key."
+      - name: order_items
+        description: "Order line-item records with surrogate key order_item_key."
+      - name: order_payments
+        description: "Order payment transactions with surrogate key payment_key."
+      - name: order_reviews
+        description: "Customer order reviews with review_score (1-5)."

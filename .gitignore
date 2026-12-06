@@ -45,3 +45,8 @@ include/data/raw_data/
 Thumbs.db
 .vscode/
 .idea/
+
+include/dbt_project/target/
+include/dbt_project/logs/
+include/dbt_project/dbt_packages/
+**/.user.yml

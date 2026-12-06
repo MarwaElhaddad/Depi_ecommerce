@@ -1,0 +1,166 @@
+# =============================================================================
+# dbt Marts Documentation & Data Quality Tests (`dwh` Star Schema)
+# Purpose: Enforces primary key uniqueness/non-nullability across all 5
+#          dimensions + fact_order, and verifies foreign-key referential
+#          integrity from fact_order to every dimension.
+# =============================================================================
+
+version: 2
+
+models:
+  # ---------------------------------------------------------------------------
+  # Dimension 1: Dim_customer
+  # ---------------------------------------------------------------------------
+  - name: dim_customer
+    description: "Customer dimension enriched with geographic coordinates from stg.geolocation."
+    columns:
+      - name: customer_key
+        description: "Surrogate primary key for the customer dimension."
+        tests:
+          - unique
+          - not_null
+      - name: customer_id
+        description: "Natural order-level customer identifier."
+        tests:
+          - unique
+          - not_null
+
+  # ---------------------------------------------------------------------------
+  # Dimension 2: Dim_seller
+  # ---------------------------------------------------------------------------
+  - name: dim_seller
+    description: "Seller dimension containing merchant company details, contact info, and coordinates."
+    columns:
+      - name: seller_key
+        description: "Surrogate primary key for the seller dimension."
+        tests:
+          - unique
+          - not_null
+      - name: seller_id
+        description: "Natural seller identifier."
+        tests:
+          - unique
+          - not_null
+
+  # ---------------------------------------------------------------------------
+  # Dimension 3: Dim_product
+  # ---------------------------------------------------------------------------
+  - name: dim_product
+    description: "Product catalog dimension with category, brand, physical dimensions, price, and cost."
+    columns:
+      - name: product_key
+        description: "Surrogate primary key for the product dimension."
+        tests:
+          - unique
+          - not_null
+      - name: product_id
+        description: "Natural product identifier."
+        tests:
+          - unique
+          - not_null
+
+  # ---------------------------------------------------------------------------
+  # Dimension 4: Dim_order
+  # ---------------------------------------------------------------------------
+  - name: dim_order
+    description: "Order header dimension enriched with rolled-up payment totals and customer review scores."
+    columns:
+      - name: order_key
+        description: "Surrogate primary key for the order dimension."
+        tests:
+          - unique
+          - not_null
+      - name: order_id
+        description: "Natural order identifier."
+        tests:
+          - unique
+          - not_null
+
+  # ---------------------------------------------------------------------------
+  # Dimension 5: Dim_date
+  # ---------------------------------------------------------------------------
+  - name: dim_date
+    description: "Calendar date dimension with YYYYMMDD integer surrogate key."
+    columns:
+      - name: date_key
+        description: "Surrogate primary key in YYYYMMDD integer format."
+        tests:
+          - unique
+          - not_null
+      - name: full_date
+        description: "Standard ISO calendar date."
+        tests:
+          - unique
+          - not_null
+
+  # ---------------------------------------------------------------------------
+  # Central Fact Table: Fact_order (Line-Item Grain)
+  # ---------------------------------------------------------------------------
+  - name: fact_order
+    description: "Central fact table at order line-item grain linking all 5 Star Schema dimensions."
+    columns:
+      - name: order_item_key
+        description: "Surrogate primary key at line-item grain."
+        tests:
+          - unique
+          - not_null
+
+      # Foreign Key -> Dim_order
+      - name: order_key
+        description: "Foreign key referencing dim_order.order_key."
+        tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_order')
+                field: order_key
+
+      # Foreign Key -> Dim_customer
+      - name: customer_key
+        description: "Foreign key referencing dim_customer.customer_key."
+        tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_customer')
+                field: customer_key
+
+      # Foreign Key -> Dim_product
+      - name: product_key
+        description: "Foreign key referencing dim_product.product_key."
+        tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_product')
+                field: product_key
+
+      # Foreign Key -> Dim_seller
+      - name: seller_key
+        description: "Foreign key referencing dim_seller.seller_key."
+        tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_seller')
+                field: seller_key
+
+      # Role-Playing Foreign Key 1 -> Dim_date (Order Purchase Date)
+      - name: purchase_date_key
+        description: "Role-playing foreign key referencing dim_date.date_key for order purchase date."
+        tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_date')
+                field: date_key
+
+      # Role-Playing Foreign Key 2 -> Dim_date (Item Shipping Limit Date)
+      - name: shipping_date_key
+        description: "Role-playing foreign key referencing dim_date.date_key for item shipping limit date."
+        tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_date')
+                field: date_key
