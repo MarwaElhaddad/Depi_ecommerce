@@ -1,10 +1,12 @@
 # Depi_ecommerce
 
-An End-to-End E-Commerce Data Integration, ETL, Star Schema Warehouse, Real-Time Streaming Prototype, and BI Analytics Pipeline built on the **Medallion Architecture** (`Bronze` → `Silver` → `Gold`).(docs/infographic.jpeg)
+An End-to-End E-Commerce Data Integration, ETL, Star Schema Warehouse, Real-Time Streaming Prototype, and BI Analytics Pipeline built on the **Medallion Architecture** (`Bronze` → `Silver` → `Gold`).
 
 ---
 
 ## Architecture & Data Model Overview
+
+![End-to-End Medallion Pipeline Infographic](docs/infographic.png)
 
 ![E-Commerce Star Schema & Medallion Architecture](docs/data_modeling.jpeg)
 
