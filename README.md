@@ -6,7 +6,7 @@ An End-to-End E-Commerce Data Integration, ETL, Star Schema Warehouse, Real-Time
 
 ## Architecture & Data Model Overview
 
-![End-to-End Medallion Pipeline Infographic](docs/infographic.png)
+![End-to-End Medallion Pipeline Infographic](docs/infographic.jpeg)
 
 ![E-Commerce Star Schema & Medallion Architecture](docs/data_modeling.jpeg)
 
