@@ -50,3 +50,9 @@ include/dbt_project/target/
 include/dbt_project/logs/
 include/dbt_project/dbt_packages/
 **/.user.yml
+include/data/dwh_parquet/
+
+# Kafka sandbox local DB & Fabric sample CSVs
+kafka_sandbox/*.duckdb
+kafka_sandbox/*.duckdb.wal
+include/data/fabric_sample/

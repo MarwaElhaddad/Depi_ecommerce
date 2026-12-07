@@ -1,0 +1,43 @@
+# ==============================================================================
+# File: kafka_sandbox/docker-compose.yml
+# Purpose: Spins up an isolated, single-node Apache Kafka broker in KRaft mode
+#          (without Zookeeper) so we can prototype real-time streaming safely
+#          without affecting the main Astro Airflow / DuckDB pipeline.
+# ==============================================================================
+
+services:
+  kafka:
+    # Official lightweight Apache Kafka image (v3.8.0) with built-in KRaft support
+    image: apache/kafka:3.8.0
+    container_name: depi_kafka_sandbox
+
+    # Expose port 9092 on localhost so our local Python producer & consumer can connect
+    ports:
+      - "9092:9092"
+
+    environment:
+      # --- Step 1: KRaft Cluster Role Configuration (No Zookeeper Needed) ---
+      # Unique numeric ID for this broker node inside the Kafka cluster
+      KAFKA_NODE_ID: 1
+      # Run this single container as both the message 'broker' and cluster 'controller'
+      KAFKA_PROCESS_ROLES: broker,controller
+
+      # --- Step 2: Network Listeners & Advertised Addresses ---
+      # Internal sockets Kafka binds to: 9092 for client traffic, 9093 for controller quorum
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      # Address returned to external clients (our Python scripts running on localhost)
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://localhost:9092
+      # Maps each listener name to its security protocol (unencrypted local dev traffic)
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      # Identifies which listener handles cluster metadata elections
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      # Defines the controller quorum voters (<node_id>@<host>:<controller_port>)
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+
+      # --- Step 3: Single-Node Replication & Topic Defaults ---
+      # Must be set to 1 because we are running a single-broker local sandbox
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      # Automatically create the 'ecommerce_orders' topic when the producer first publishes
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
