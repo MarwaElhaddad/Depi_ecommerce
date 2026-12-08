@@ -6,7 +6,7 @@ An End-to-End E-Commerce Data Integration, ETL, Star Schema Warehouse, Real-Time
 
 ## Architecture & Data Model Overview
 
-![End-to-End Medallion Pipeline Infographic](docs/infographic.jpeg)
+![End-to-End Medallion Pipeline Infographic](docs/infographic2.jpeg)
 
 ![E-Commerce Star Schema & Medallion Architecture](docs/data_modeling.jpeg)
 
@@ -69,7 +69,8 @@ An End-to-End E-Commerce Data Integration, ETL, Star Schema Warehouse, Real-Time
 │   ├── app.py                            # Streamlit + Plotly interactive BI dashboard & Excel export
 │   └── matplotlib_dashboard.py           # Static high-resolution executive dashboard generator
 ├── docs/
-│   └── data_modeling.jpeg                # Star Schema & Medallion Architecture infographic
+│   └── data_modeling.jpeg                # Star Schema 
+│   └── inforgraphic.jpeg                 # Medallion Architecture infographic       
 ├── include/
 │   ├── data/
 │   │   └── raw_data/                     # Raw Kaggle CSV files & local ecommerce.duckdb (gitignored)

@@ -95,7 +95,7 @@ def build_relational_sample() -> None:
         size_kb = out_path.stat().st_size / 1024
         print(f"Saved {filename:<20} -> {len(df):>7,} rows ({size_kb:>7.1f} KB)")
 
-    print(f"\nDone! Share the folder `{SAMPLE_DIR}` with your teammate for Fabric upload.")
+    print(f"\nDone! You can find the data at `{SAMPLE_DIR}`.")
 
 
 if __name__ == "__main__":
